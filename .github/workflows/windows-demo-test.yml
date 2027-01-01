@@ -1,0 +1,196 @@
+name: Windows Demo Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  windows-demo-test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Collect environment information
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $report = Join-Path $PWD 'artifacts/env_report.txt'
+
+          function Log([string]$Message) {
+            Write-Host $Message
+            Add-Content -Path $report -Value $Message -Encoding utf8
+          }
+
+          function Find-Browser([string]$Exe, [string[]]$Candidates) {
+            $cmd = Get-Command $Exe -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in $Candidates) {
+              if ($p -and (Test-Path $p)) { return $p }
+            }
+            return $null
+          }
+
+          try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+
+            Log '=== OS ==='
+            Log "[System.Environment]::OSVersion: $([System.Environment]::OSVersion)"
+            Log ((Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture, MUILanguages | Format-List | Out-String))
+
+            Log '=== Session ==='
+            Log "whoami: $(whoami)"
+            try { & cmd.exe /c 'query user 2>&1' | ForEach-Object { Log "$_" } } catch { Log "query user error: $_" }
+            $proc = [System.Diagnostics.Process]::GetCurrentProcess()
+            Log "Current process session ID: $($proc.SessionId); user interactive: $([Environment]::UserInteractive)"
+
+            Log '=== Screen ==='
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            Log "Primary screen: $($bounds.Width)x$($bounds.Height) at ($($bounds.X), $($bounds.Y))"
+            foreach ($s in [System.Windows.Forms.Screen]::AllScreens) { Log "Screen: $($s.DeviceName) $($s.Bounds) primary=$($s.Primary)" }
+
+            Log '=== Chinese fonts ==='
+            $families = @([System.Drawing.Text.InstalledFontCollection]::new().Families | ForEach-Object { $_.Name })
+            foreach ($f in @('Microsoft YaHei', 'SimSun', 'SimHei', 'DengXian', 'Noto')) {
+              $found = @($families | Where-Object { $_ -like "$f*" })
+              if ($found.Count -gt 0) { Log "$f : available ($($found -join ', '))" }
+              else { Log "$f : not found" }
+            }
+            Log "All installed font families: $($families -join ', ')"
+
+            Log '=== Tools ==='
+            foreach ($tool in @('ffmpeg', 'pwsh', 'winget', 'choco')) {
+              try {
+                $cmd = Get-Command $tool -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($cmd) {
+                  $verArg = if ($tool -eq 'ffmpeg') { '-version' } else { '--version' }
+                  $ver = & $cmd.Source $verArg 2>&1 | Select-Object -First 1
+                  Log "$tool : $($cmd.Source) | $ver"
+                } else {
+                  Log "$tool : not found on PATH"
+                }
+              } catch { Log "$tool error: $_" }
+            }
+
+            $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
+            $bases = @($env:ProgramFiles, $programFilesX86, $env:LOCALAPPDATA) | Where-Object { $_ }
+            $browsers = @(
+              @{ Name = 'msedge'; Relative = 'Microsoft\Edge\Application\msedge.exe'; EnvName = 'DEMO_EDGE_PATH' },
+              @{ Name = 'chrome'; Relative = 'Google\Chrome\Application\chrome.exe'; EnvName = 'DEMO_CHROME_PATH' }
+            )
+            foreach ($browser in $browsers) {
+              $candidates = @($bases | ForEach-Object { Join-Path $_ $browser.Relative })
+              $p = Find-Browser "$($browser.Name).exe" $candidates
+              if ($p) {
+                Log "$($browser.Name) : $p | $((Get-Item $p).VersionInfo.ProductVersion)"
+              } else {
+                Log "$($browser.Name) : not found"
+              }
+              Add-Content -Path $env:GITHUB_ENV -Value "$($browser.EnvName)=$p"
+            }
+          } catch {
+            Log "Environment collection error: $($_.Exception.ToString())"
+          }
+          exit 0
+
+      - name: Launch Edge and capture screenshot and recording
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $logFile = Join-Path $PWD 'artifacts/capture_log.txt'
+
+          function Log([string]$Message) {
+            $line = "[$((Get-Date).ToString('HH:mm:ss'))] $Message"
+            Write-Host $line
+            Add-Content -Path $logFile -Value $line -Encoding utf8
+          }
+
+          try {
+            try {
+              Add-Type -AssemblyName System.Windows.Forms
+              Add-Type -AssemblyName System.Drawing
+              if ($env:DEMO_EDGE_PATH -and (Test-Path $env:DEMO_EDGE_PATH)) {
+                $edge = Start-Process -FilePath $env:DEMO_EDGE_PATH -ArgumentList @('--start-maximized', '--no-first-run', '--disable-first-run-ui', 'https://www.ilovestudycn.com') -PassThru -WindowStyle Maximized
+                Log "Started Edge, PID $($edge.Id)"
+              } else {
+                Log 'Microsoft Edge not found.'
+              }
+              Start-Sleep -Seconds 8
+              Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
+                Log "Edge window: PID $($_.Id), title: $($_.MainWindowTitle)"
+              }
+            } catch {
+              Log "Edge launch error: $($_.Exception.ToString())"
+            }
+
+            $bitmap = $null
+            $graphics = $null
+            try {
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+              $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+              $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bitmap.Save((Join-Path $PWD 'artifacts/screenshot.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+              Log "Screenshot saved: $($bounds.Width)x$($bounds.Height)"
+            } catch {
+              Log "Screenshot error: $($_.Exception.ToString())"
+            } finally {
+              if ($graphics) { $graphics.Dispose() }
+              if ($bitmap) { $bitmap.Dispose() }
+            }
+
+            try {
+              $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($ffmpeg) {
+                $errFile = Join-Path $PWD 'artifacts/ffmpeg_stderr.txt'
+                $outFile = Join-Path $env:RUNNER_TEMP 'ffmpeg_stdout.txt'
+                $ff = Start-Process -FilePath $ffmpeg.Source -ArgumentList @('-y', '-f', 'gdigrab', '-framerate', '30', '-i', 'desktop', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', 'artifacts/demo_test.mp4') -NoNewWindow -PassThru -RedirectStandardError $errFile -RedirectStandardOutput $outFile
+                $null = $ff.Handle
+                if (-not $ff.WaitForExit(60000)) {
+                  Log 'ffmpeg timed out after 60 seconds; stopping it.'
+                  $ff.Kill()
+                  $ff.WaitForExit()
+                }
+                Log "ffmpeg exit code: $($ff.ExitCode)"
+                if ($ff.ExitCode -ne 0) {
+                  Log ('ffmpeg stderr: ' + (Get-Content $errFile -Raw -ErrorAction SilentlyContinue))
+                }
+              } else {
+                Log 'ffmpeg not found; recording skipped.'
+              }
+            } catch {
+              Log "Recording error: $($_.Exception.ToString())"
+            }
+          } finally {
+            try {
+              $windows = @(Get-Process msedge -ErrorAction SilentlyContinue)
+              foreach ($p in $windows) {
+                if ($p.MainWindowHandle -ne 0) { $null = $p.CloseMainWindow() }
+              }
+              Start-Sleep -Seconds 2
+              $remaining = @(Get-Process msedge -ErrorAction SilentlyContinue)
+              if ($remaining.Count -gt 0) {
+                $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
+              }
+              Log "Edge closed. Remaining Edge processes: $(@(Get-Process msedge -ErrorAction SilentlyContinue).Count)"
+            } catch {
+              Log "Edge close error: $($_.Exception.ToString())"
+            }
+          }
+          exit 0
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-demo-test-artifacts
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7
