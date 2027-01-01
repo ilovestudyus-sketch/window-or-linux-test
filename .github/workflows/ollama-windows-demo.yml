@@ -21,10 +21,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           choco install ffmpeg -y --no-progress | Select-Object -Last 8
           $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-          ffmpeg -version | Select-Object -First 1
           Add-Type -AssemblyName System.Windows.Forms
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          Write-Host "Active PrimaryScreen: $($b.Width)x$($b.Height)"
           "Active: $($b.Width)x$($b.Height)" | Out-File artifacts/display_info.txt -Encoding utf8
 
       - name: Install Ollama portable zip and pull qwen2.5:3b
@@ -33,19 +31,15 @@ jobs:
           $ollamaDir = Join-Path $env:RUNNER_TEMP "ollama-win"
           New-Item -ItemType Directory -Force -Path $ollamaDir | Out-Null
           $zip = Join-Path $env:RUNNER_TEMP "ollama-windows-amd64.zip"
-          Write-Host "Downloading ollama-windows-amd64.zip via curl.exe..."
           & curl.exe -fL -sS -o $zip "https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-windows-amd64.zip"
-          Write-Host "Extracting zip..."
           & tar.exe -xf $zip -C $ollamaDir
           $ollamaExe = Join-Path $ollamaDir "ollama.exe"
-          Write-Host "Ollama exe: $ollamaExe (exists=$(Test-Path $ollamaExe))"
           "OLLAMA_EXE=$ollamaExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "OLLAMA_DIR=$ollamaDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $env:Path = "$ollamaDir;$env:Path"
           Start-Process -FilePath $ollamaExe -ArgumentList "serve" -WindowStyle Hidden
           Start-Sleep -Seconds 4
           & $ollamaExe --version | Tee-Object -FilePath artifacts/ollama_version.txt
-          Write-Host "Pulling qwen2.5:3b..."
           & $ollamaExe pull qwen2.5:3b
           & $ollamaExe list | Tee-Object -FilePath artifacts/ollama_list.txt
 
@@ -62,6 +56,7 @@ jobs:
             '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
             '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);',
             '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);',
+            '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);',
             '  public static void MoveSmooth(int x1, int y1, int x2, int y2, int steps) {',
             '    for (int i = 0; i <= steps; i++) {',
             '      int x = x1 + (x2 - x1) * i / steps;',
@@ -74,10 +69,14 @@ jobs:
           ) -join "`n"
           Add-Type -TypeDefinition $csUI
 
+          # Minimize any existing WindowsTerminal runner window so desktop is spotless
+          Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object {
+              if ($_.MainWindowHandle -ne 0) { [WinUI]::ShowWindow($_.MainWindowHandle, 6) | Out-Null }
+          }
+
           $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $W = $bounds.Width
           $H = $bounds.Height
-          Write-Host "Recording at $W x $H"
 
           function Save-Snap([string]$Name) {
               $bmp = [System.Drawing.Bitmap]::new($W, $H)
@@ -95,33 +94,32 @@ jobs:
               ) -NoNewWindow -PassThru
           }
 
+          # Use standalone conhost.exe + pwsh.exe (UTF-8 native, never hijacks runner tab)
           function Start-DemoTerminal([string[]]$CmdLines, [int]$X, [int]$Y, [int]$Width, [int]$Height) {
               $tmp = Join-Path $env:RUNNER_TEMP ("demo_" + [guid]::NewGuid().ToString("N") + ".ps1")
               $hdr = @(
+                'chcp 65001 | Out-Null',
+                '[Console]::InputEncoding = [System.Text.Encoding]::UTF8',
                 '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+                '$OutputEncoding = [System.Text.Encoding]::UTF8',
                 '$Host.UI.RawUI.BackgroundColor = "Black"',
                 '$Host.UI.RawUI.ForegroundColor = "White"',
-                '$Host.UI.RawUI.WindowTitle = "Windows PowerShell - Ollama Local AI Demo"',
+                '$Host.UI.RawUI.WindowTitle = "PowerShell 7 - Ollama Local AI Demo"',
                 'Clear-Host',
                 "`$env:Path = `"$env:OLLAMA_DIR;`" + `$env:Path",
                 'function Type-Cmd([string]$cmd) {',
                 '  Write-Host -NoNewline "PS C:\Users\Demo> " -ForegroundColor Cyan',
                 '  foreach ($ch in $cmd.ToCharArray()) {',
                 '    Write-Host -NoNewline $ch -ForegroundColor Yellow',
-                '    Start-Sleep -Milliseconds 42',
+                '    Start-Sleep -Milliseconds 38',
                 '  }',
                 '  Write-Host ""',
-                '  Start-Sleep -Milliseconds 250',
+                '  Start-Sleep -Milliseconds 220',
                 '}'
               )
-              ($hdr + $CmdLines + @("Start-Sleep -Seconds 30")) -join "`n" | Out-File -FilePath $tmp -Encoding utf8
-              $regPath = "HKCU:\Console"
-              if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
-              Set-ItemProperty -Path $regPath -Name "FaceName" -Value "Consolas"
-              Set-ItemProperty -Path $regPath -Name "FontSize" -Value ([int](20 * 65536))
-              Set-ItemProperty -Path $regPath -Name "FontFamily" -Value 54
-              Set-ItemProperty -Path $regPath -Name "FontWeight" -Value 700
-              $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoLogo","-NoProfile","-ExecutionPolicy","Bypass","-File",$tmp) -PassThru
+              ($hdr + $CmdLines + @("Start-Sleep -Seconds 35")) -join "`n" | Out-File -FilePath $tmp -Encoding utf8BOM
+              $pwsh = (Get-Command pwsh).Source
+              $p = Start-Process -FilePath "conhost.exe" -ArgumentList @($pwsh,"-NoLogo","-NoProfile","-ExecutionPolicy","Bypass","-File",$tmp) -PassThru
               Start-Sleep -Seconds 2
               $p.Refresh()
               if ($p.MainWindowHandle -ne 0) {
@@ -135,20 +133,19 @@ jobs:
           $edgeExe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
           if (-not (Test-Path $edgeExe)) { $edgeExe = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
           $edge = Start-Process -FilePath $edgeExe -ArgumentList @("--start-maximized","--no-first-run","--disable-first-run-ui","https://ollama.com/download/windows") -PassThru -WindowStyle Maximized
-          Start-Sleep -Seconds 6
+          Start-Sleep -Seconds 5
           [WinUI]::SetCursorPos([int]($W * 0.2), [int]($H * 0.3)) | Out-Null
-          $rec1 = Start-Rec "artifacts/clip1_download_page.mp4" 14
+          $rec1 = Start-Rec "artifacts/clip1_download_page.mp4" 12
           Start-Sleep -Seconds 2
-          [WinUI]::MoveSmooth([int]($W * 0.2), [int]($H * 0.3), [int]($W * 0.5), [int]($H * 0.45), 35)
+          [WinUI]::MoveSmooth([int]($W * 0.2), [int]($H * 0.3), [int]($W * 0.52), [int]($H * 0.60), 35)
           Start-Sleep -Seconds 3
           Save-Snap "snap1_download_page.png"
-          Start-Sleep -Seconds 4
           $rec1.WaitForExit()
           Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           Start-Sleep -Seconds 1
 
-          # ===== CLIP 2: Live Ollama CLI Check + qwen2.5:3b Chat (Upper Half) =====
-          $termH = [int]($H * 0.68)
+          # ===== CLIP 2: Live Ollama CLI Check + qwen2.5:3b Chat (Upper Half, UTF-8) =====
+          $termH = [int]($H * 0.66)
           $cmds2 = @(
             'Type-Cmd "ollama --version"',
             'ollama --version',
@@ -156,12 +153,12 @@ jobs:
             'Type-Cmd "ollama list"',
             'ollama list',
             'Start-Sleep -Seconds 1',
-            'Type-Cmd "ollama run qwen2.5:3b --verbose 用两句话介绍本地运行AI的最大好处"',
-            'ollama run qwen2.5:3b --verbose "用两句话介绍本地运行AI的最大好处"'
+            'Type-Cmd "ollama run qwen2.5:3b --verbose What are 2 benefits of local AI?"',
+            'ollama run qwen2.5:3b --verbose "Reply in 2 short Chinese sentences: benefits of local AI"'
           )
-          $rec2 = Start-Rec "artifacts/clip2_ollama_chat.mp4" 28
-          $p2 = Start-DemoTerminal $cmds2 20 15 ($W - 40) $termH
-          Start-Sleep -Seconds 16
+          $rec2 = Start-Rec "artifacts/clip2_ollama_chat.mp4" 26
+          $p2 = Start-DemoTerminal $cmds2 16 14 ($W - 32) $termH
+          Start-Sleep -Seconds 17
           Save-Snap "snap2_ollama_chat.png"
           $rec2.WaitForExit()
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
@@ -172,15 +169,15 @@ jobs:
           Start-Sleep -Seconds 3
           $tm.Refresh()
           if ($tm.MainWindowHandle -ne 0) {
-              [WinUI]::MoveWindow($tm.MainWindowHandle, [int]($W * 0.50), 15, [int]($W * 0.48), $termH, $true) | Out-Null
+              [WinUI]::MoveWindow($tm.MainWindowHandle, [int]($W * 0.50), 14, [int]($W * 0.49), $termH, $true) | Out-Null
           }
           $cmds3 = @(
-            'Type-Cmd "ollama run qwen2.5:3b 请用3条短句对比本地AI与云端AI的区别"',
-            'ollama run qwen2.5:3b "请用3条短句对比本地AI与云端AI的区别"'
+            'Type-Cmd "ollama run qwen2.5:3b Compare local AI vs cloud AI in 3 bullets"',
+            'ollama run qwen2.5:3b "Compare local AI vs cloud AI in 3 short Chinese bullets"'
           )
           $rec3 = Start-Rec "artifacts/clip3_taskmgr_cpu_ram.mp4" 22
-          $p3 = Start-DemoTerminal $cmds3 15 15 ([int]($W * 0.47)) $termH
-          Start-Sleep -Seconds 13
+          $p3 = Start-DemoTerminal $cmds3 12 14 ([int]($W * 0.48)) $termH
+          Start-Sleep -Seconds 14
           Save-Snap "snap3_taskmgr_cpu_ram.png"
           $rec3.WaitForExit()
           Stop-Process -Id $p3.Id -Force -ErrorAction SilentlyContinue
@@ -193,15 +190,15 @@ jobs:
             'Type-Cmd "netstat -ano | findstr 11434"',
             'netstat -ano | findstr 11434',
             'Start-Sleep -Seconds 1',
-            'Type-Cmd "Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select DisplayName,Direction,Action"',
+            'Type-Cmd "Get-NetFirewallRule -DisplayName DemoBlockOllamaOut"',
             'Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select-Object DisplayName,Direction,Action | Format-Table -AutoSize',
             'Start-Sleep -Seconds 1',
-            'Type-Cmd "ollama run qwen2.5:3b 内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"',
-            'ollama run qwen2.5:3b "内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"'
+            'Type-Cmd "ollama run qwen2.5:3b Summarize internal memo: Project Qingzhu, 480k RMB, Zhang San"',
+            'ollama run qwen2.5:3b "Summarize in 1 Chinese sentence: Project Qingzhu, budget 480k RMB, lead Zhang San."'
           )
           $rec4 = Start-Rec "artifacts/clip4_offline_privacy.mp4" 22
-          $p4 = Start-DemoTerminal $cmds4 20 15 ($W - 40) $termH
-          Start-Sleep -Seconds 13
+          $p4 = Start-DemoTerminal $cmds4 16 14 ($W - 32) $termH
+          Start-Sleep -Seconds 14
           Save-Snap "snap4_offline_privacy.png"
           $rec4.WaitForExit()
           Stop-Process -Id $p4.Id -Force -ErrorAction SilentlyContinue
