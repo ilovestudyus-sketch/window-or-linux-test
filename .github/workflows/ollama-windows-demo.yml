@@ -1,0 +1,252 @@
+name: Ollama Windows Demo Recording
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  record-ollama-demo:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Install ffmpeg and configure display
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          choco install ffmpeg -y --no-progress | Select-Object -Last 10
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          ffmpeg -version | Select-Object -First 2
+
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class DisplayHelper {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct DEVMODE {
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+                  public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+                  public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+                  public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+                  [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+                  public short dmLogPixels;
+                  public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+                  public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+              }
+              [DllImport("user32.dll")] public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
+              [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);
+              public static string TrySet1080p() {
+                  DEVMODE dm = new DEVMODE();
+                  dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                  if (EnumDisplaySettings(null, -1, ref dm)) {
+                      int origW = dm.dmPelsWidth, origH = dm.dmPelsHeight;
+                      dm.dmPelsWidth = 1920; dm.dmPelsHeight = 1080;
+                      dm.dmFields = 0x80000 | 0x100000;
+                      int res = ChangeDisplaySettings(ref dm, 0);
+                      return "orig=" + origW + "x" + origH + " set1080p_res=" + res;
+                  }
+                  return "enum_failed";
+              }
+          }
+          "@
+          $res = [DisplayHelper]::TrySet1080p()
+          Write-Host "Display: $res"
+          Add-Type -AssemblyName System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          Write-Host "Active PrimaryScreen: $($b.Width)x$($b.Height)"
+          "$res | Active: $($b.Width)x$($b.Height)" | Out-File artifacts/display_info.txt -Encoding utf8
+
+      - name: Install Ollama and pull qwen2.5:3b
+        run: |
+          Write-Host "Downloading OllamaSetup.exe..."
+          $setup = Join-Path $env:RUNNER_TEMP "OllamaSetup.exe"
+          Invoke-WebRequest -Uri "https://ollama.com/download/OllamaSetup.exe" -OutFile $setup -UseBasicParsing
+          Write-Host "Installing Ollama silently..."
+          Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/NORESTART" -Wait
+          $ollamaDir = Join-Path $env:LOCALAPPDATA "Programs\Ollama"
+          $ollamaExe = Join-Path $ollamaDir "ollama.exe"
+          if (-not (Test-Path $ollamaExe)) {
+            $cmd = Get-Command ollama -ErrorAction SilentlyContinue
+            if ($cmd) { $ollamaExe = $cmd.Source }
+          }
+          Write-Host "Ollama exe: $ollamaExe"
+          "OLLAMA_EXE=$ollamaExe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "OLLAMA_DIR=$(Split-Path $ollamaExe -Parent)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $env:Path = "$(Split-Path $ollamaExe -Parent);$env:Path"
+          Start-Process -FilePath $ollamaExe -ArgumentList "serve" -WindowStyle Hidden
+          Start-Sleep -Seconds 5
+          & $ollamaExe --version | Tee-Object -FilePath artifacts/ollama_version.txt
+          Write-Host "Pulling qwen2.5:3b..."
+          & $ollamaExe pull qwen2.5:3b
+          & $ollamaExe list | Tee-Object -FilePath artifacts/ollama_list.txt
+
+      - name: Record real Windows desktop demo clips
+        run: |
+          $env:Path = "$env:OLLAMA_DIR;" + [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class WinUI {
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+              [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+              public static void MoveSmooth(int x1, int y1, int x2, int y2, int steps) {
+                  for (int i = 0; i <= steps; i++) {
+                      int x = x1 + (x2 - x1) * i / steps;
+                      int y = y1 + (y2 - y1) * i / steps;
+                      SetCursorPos(x, y);
+                      System.Threading.Thread.Sleep(18);
+                  }
+              }
+          }
+          "@
+
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $W = $bounds.Width
+          $H = $bounds.Height
+          Write-Host "Recording at $W x $H"
+
+          function Save-Snap([string]$Name) {
+              $bmp = [System.Drawing.Bitmap]::new($W, $H)
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bmp.Save((Join-Path $PWD "artifacts/$Name"), [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+          }
+
+          function Start-Rec([string]$OutMp4, [int]$DurSec) {
+              $ff = (Get-Command ffmpeg).Source
+              return Start-Process -FilePath $ff -ArgumentList @(
+                  "-y","-f","gdigrab","-framerate","30","-i","desktop","-t","$DurSec",
+                  "-c:v","libx264","-preset","veryfast","-crf","18","-pix_fmt","yuv420p",$OutMp4
+              ) -NoNewWindow -PassThru
+          }
+
+          function Start-DemoTerminal([string]$ScriptBody, [int]$X, [int]$Y, [int]$Width, [int]$Height) {
+              $tmp = Join-Path $env:RUNNER_TEMP ("demo_" + [guid]::NewGuid().ToString("N") + ".ps1")
+              $hdr = @"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$Host.UI.RawUI.BackgroundColor = "Black"
+$Host.UI.RawUI.ForegroundColor = "White"
+$Host.UI.RawUI.WindowTitle = "Windows PowerShell - Ollama Local AI Demo"
+Clear-Host
+function Type-Cmd([string]$cmd) {
+    Write-Host -NoNewline "PS C:\Users\Demo> " -ForegroundColor Cyan
+    foreach ($ch in $cmd.ToCharArray()) {
+        Write-Host -NoNewline $ch -ForegroundColor Yellow
+        Start-Sleep -Milliseconds 50
+    }
+    Write-Host ""
+    Start-Sleep -Milliseconds 250
+}
+"@
+              $pathLine = "`$env:Path = `"$env:OLLAMA_DIR;`" + `$env:Path"
+              ($hdr + "`n" + $pathLine + "`n" + $ScriptBody + "`nStart-Sleep -Seconds 30") | Out-File -FilePath $tmp -Encoding utf8
+              $regPath = "HKCU:\Console"
+              if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+              Set-ItemProperty -Path $regPath -Name "FaceName" -Value "Consolas"
+              Set-ItemProperty -Path $regPath -Name "FontSize" -Value ([int](22 * 65536))
+              Set-ItemProperty -Path $regPath -Name "FontFamily" -Value 54
+              Set-ItemProperty -Path $regPath -Name "FontWeight" -Value 700
+              $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoLogo","-NoProfile","-ExecutionPolicy","Bypass","-File",$tmp) -PassThru
+              Start-Sleep -Seconds 2
+              $p.Refresh()
+              if ($p.MainWindowHandle -ne 0) {
+                  [WinUI]::MoveWindow($p.MainWindowHandle, $X, $Y, $Width, $Height, $true) | Out-Null
+                  [WinUI]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+              }
+              return $p
+          }
+
+          # ===== CLIP 1: Official Ollama Windows Download Page in Edge =====
+          $edgeExe = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+          if (-not (Test-Path $edgeExe)) { $edgeExe = "C:\Program Files\Microsoft\Edge\Application\msedge.exe" }
+          $edge = Start-Process -FilePath $edgeExe -ArgumentList @("--start-maximized","--no-first-run","--disable-first-run-ui","https://ollama.com/download/windows") -PassThru -WindowStyle Maximized
+          Start-Sleep -Seconds 6
+          [WinUI]::SetCursorPos([int]($W * 0.2), [int]($H * 0.3)) | Out-Null
+          $rec1 = Start-Rec "artifacts/clip1_download_page.mp4" 14
+          Start-Sleep -Seconds 2
+          [WinUI]::MoveSmooth([int]($W * 0.2), [int]($H * 0.3), [int]($W * 0.5), [int]($H * 0.45), 35)
+          Start-Sleep -Seconds 3
+          Save-Snap "snap1_download_page.png"
+          Start-Sleep -Seconds 4
+          $rec1.WaitForExit()
+          Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+
+          # ===== CLIP 2: Live Ollama CLI Check + qwen2.5:3b Chat (Upper Half) =====
+          $termH = [int]($H * 0.68)
+          $script2 = @'
+          Type-Cmd "ollama --version"
+          ollama --version
+          Start-Sleep -Seconds 1
+          Type-Cmd "ollama list"
+          ollama list
+          Start-Sleep -Seconds 1
+          Type-Cmd 'ollama run qwen2.5:3b --verbose "用两句话介绍本地运行AI大模型的最大好处"'
+          ollama run qwen2.5:3b --verbose "用两句话介绍本地运行AI大模型的最大好处"
+          '@
+          $rec2 = Start-Rec "artifacts/clip2_ollama_chat.mp4" 26
+          $p2 = Start-DemoTerminal $script2 30 20 ($W - 60) $termH
+          Start-Sleep -Seconds 15
+          Save-Snap "snap2_ollama_chat.png"
+          $rec2.WaitForExit()
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+
+          # ===== CLIP 3: Side-by-Side Ollama Inference + Windows Task Manager =====
+          $tm = Start-Process -FilePath "taskmgr.exe" -PassThru
+          Start-Sleep -Seconds 3
+          $tm.Refresh()
+          if ($tm.MainWindowHandle -ne 0) {
+              [WinUI]::MoveWindow($tm.MainWindowHandle, [int]($W * 0.50), 20, [int]($W * 0.48), $termH, $true) | Out-Null
+          }
+          $script3 = @'
+          Type-Cmd 'ollama run qwen2.5:3b "请用3条短句对比本地AI与云端AI的区别"'
+          ollama run qwen2.5:3b "请用3条短句对比本地AI与云端AI的区别"
+          '@
+          $rec3 = Start-Rec "artifacts/clip3_taskmgr_cpu_ram.mp4" 22
+          $p3 = Start-DemoTerminal $script3 20 20 ([int]($W * 0.47)) $termH
+          Start-Sleep -Seconds 12
+          Save-Snap "snap3_taskmgr_cpu_ram.png"
+          $rec3.WaitForExit()
+          Stop-Process -Id $p3.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $tm.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+
+          # ===== CLIP 4: Offline Firewall Block + Local Privacy Verification =====
+          New-NetFirewallRule -DisplayName "DemoBlockOllamaOut" -Direction Outbound -Program "$env:OLLAMA_EXE" -Action Block -ErrorAction SilentlyContinue | Out-Null
+          $script4 = @'
+          Type-Cmd "netstat -ano | findstr 11434"
+          netstat -ano | findstr 11434
+          Start-Sleep -Seconds 1
+          Type-Cmd "Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select DisplayName,Direction,Action"
+          Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select-Object DisplayName,Direction,Action | Format-Table -AutoSize
+          Start-Sleep -Seconds 1
+          Type-Cmd 'ollama run qwen2.5:3b "内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"'
+          ollama run qwen2.5:3b "内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"
+          '@
+          $rec4 = Start-Rec "artifacts/clip4_offline_privacy.mp4" 22
+          $p4 = Start-DemoTerminal $script4 30 20 ($W - 60) $termH
+          Start-Sleep -Seconds 13
+          Save-Snap "snap4_offline_privacy.png"
+          $rec4.WaitForExit()
+          Stop-Process -Id $p4.Id -Force -ErrorAction SilentlyContinue
+          Remove-NetFirewallRule -DisplayName "DemoBlockOllamaOut" -ErrorAction SilentlyContinue
+
+          Get-ChildItem artifacts | Format-Table Name, Length
+
+      - name: Upload recorded Windows demo artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-windows-demo-clips
+          path: artifacts/
+          retention-days: 7
