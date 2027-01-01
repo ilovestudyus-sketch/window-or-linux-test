@@ -23,35 +23,35 @@ jobs:
           ffmpeg -version | Select-Object -First 2
 
           $csDisplay = @(
-            "using System;",
-            "using System.Runtime.InteropServices;",
-            "public class DisplayHelper {",
-            "  [StructLayout(LayoutKind.Sequential)]",
-            "  public struct DEVMODE {",
-            "    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;",
-            "    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;",
-            "    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;",
-            "    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;",
-            "    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;",
-            "    public short dmLogPixels;",
-            "    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;",
-            "    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;",
-            "  }",
-            "  [DllImport(\"user32.dll\")] public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);",
-            "  [DllImport(\"user32.dll\")] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);",
-            "  public static string TrySet1080p() {",
-            "    DEVMODE dm = new DEVMODE();",
-            "    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));",
-            "    if (EnumDisplaySettings(null, -1, ref dm)) {",
-            "      int origW = dm.dmPelsWidth, origH = dm.dmPelsHeight;",
-            "      dm.dmPelsWidth = 1920; dm.dmPelsHeight = 1080;",
-            "      dm.dmFields = 0x80000 | 0x100000;",
-            "      int res = ChangeDisplaySettings(ref dm, 0);",
-            "      return \"orig=\" + origW + \"x\" + origH + \" set1080p_res=\" + res;",
-            "    }",
-            "    return \"enum_failed\";",
-            "  }",
-            "}"
+            'using System;',
+            'using System.Runtime.InteropServices;',
+            'public class DisplayHelper {',
+            '  [StructLayout(LayoutKind.Sequential)]',
+            '  public struct DEVMODE {',
+            '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;',
+            '    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;',
+            '    public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;',
+            '    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;',
+            '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;',
+            '    public short dmLogPixels;',
+            '    public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;',
+            '    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;',
+            '  }',
+            '  [DllImport("user32.dll")] public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);',
+            '  [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE devMode, int flags);',
+            '  public static string TrySet1080p() {',
+            '    DEVMODE dm = new DEVMODE();',
+            '    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));',
+            '    if (EnumDisplaySettings(null, -1, ref dm)) {',
+            '      int origW = dm.dmPelsWidth, origH = dm.dmPelsHeight;',
+            '      dm.dmPelsWidth = 1920; dm.dmPelsHeight = 1080;',
+            '      dm.dmFields = 0x80000 | 0x100000;',
+            '      int res = ChangeDisplaySettings(ref dm, 0);',
+            '      return "orig=" + origW + "x" + origH + " set1080p_res=" + res;',
+            '    }',
+            '    return "enum_failed";',
+            '  }',
+            '}'
           ) -join "`n"
           Add-Type -TypeDefinition $csDisplay
           $res = [DisplayHelper]::TrySet1080p()
@@ -92,21 +92,21 @@ jobs:
           Add-Type -AssemblyName System.Drawing
 
           $csUI = @(
-            "using System;",
-            "using System.Runtime.InteropServices;",
-            "public class WinUI {",
-            "  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int X, int Y);",
-            "  [DllImport(\"user32.dll\")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);",
-            "  [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd);",
-            "  public static void MoveSmooth(int x1, int y1, int x2, int y2, int steps) {",
-            "    for (int i = 0; i <= steps; i++) {",
-            "      int x = x1 + (x2 - x1) * i / steps;",
-            "      int y = y1 + (y2 - y1) * i / steps;",
-            "      SetCursorPos(x, y);",
-            "      System.Threading.Thread.Sleep(18);",
-            "    }",
-            "  }",
-            "}"
+            'using System;',
+            'using System.Runtime.InteropServices;',
+            'public class WinUI {',
+            '  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);',
+            '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);',
+            '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);',
+            '  public static void MoveSmooth(int x1, int y1, int x2, int y2, int steps) {',
+            '    for (int i = 0; i <= steps; i++) {',
+            '      int x = x1 + (x2 - x1) * i / steps;',
+            '      int y = y1 + (y2 - y1) * i / steps;',
+            '      SetCursorPos(x, y);',
+            '      System.Threading.Thread.Sleep(18);',
+            '    }',
+            '  }',
+            '}'
           ) -join "`n"
           Add-Type -TypeDefinition $csUI
 
@@ -134,21 +134,21 @@ jobs:
           function Start-DemoTerminal([string[]]$CmdLines, [int]$X, [int]$Y, [int]$Width, [int]$Height) {
               $tmp = Join-Path $env:RUNNER_TEMP ("demo_" + [guid]::NewGuid().ToString("N") + ".ps1")
               $hdr = @(
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-                "`$Host.UI.RawUI.BackgroundColor = `"Black`"",
-                "`$Host.UI.RawUI.ForegroundColor = `"White`"",
-                "`$Host.UI.RawUI.WindowTitle = `"Windows PowerShell - Ollama Local AI Demo`"",
-                "Clear-Host",
+                '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+                '$Host.UI.RawUI.BackgroundColor = "Black"',
+                '$Host.UI.RawUI.ForegroundColor = "White"',
+                '$Host.UI.RawUI.WindowTitle = "Windows PowerShell - Ollama Local AI Demo"',
+                'Clear-Host',
                 "`$env:Path = `"$env:OLLAMA_DIR;`" + `$env:Path",
-                "function Type-Cmd([string]`$cmd) {",
-                "  Write-Host -NoNewline `"PS C:\Users\Demo> `" -ForegroundColor Cyan",
-                "  foreach (`$ch in `$cmd.ToCharArray()) {",
-                "    Write-Host -NoNewline `$ch -ForegroundColor Yellow",
-                "    Start-Sleep -Milliseconds 48",
-                "  }",
-                "  Write-Host `"`"",
-                "  Start-Sleep -Milliseconds 250",
-                "}"
+                'function Type-Cmd([string]$cmd) {',
+                '  Write-Host -NoNewline "PS C:\Users\Demo> " -ForegroundColor Cyan',
+                '  foreach ($ch in $cmd.ToCharArray()) {',
+                '    Write-Host -NoNewline $ch -ForegroundColor Yellow',
+                '    Start-Sleep -Milliseconds 45',
+                '  }',
+                '  Write-Host ""',
+                '  Start-Sleep -Milliseconds 250',
+                '}'
               )
               ($hdr + $CmdLines + @("Start-Sleep -Seconds 30")) -join "`n" | Out-File -FilePath $tmp -Encoding utf8
               $regPath = "HKCU:\Console"
@@ -186,14 +186,14 @@ jobs:
           # ===== CLIP 2: Live Ollama CLI Check + qwen2.5:3b Chat (Upper Half) =====
           $termH = [int]($H * 0.68)
           $cmds2 = @(
-            "Type-Cmd `"ollama --version`"",
-            "ollama --version",
-            "Start-Sleep -Seconds 1",
-            "Type-Cmd `"ollama list`"",
-            "ollama list",
-            "Start-Sleep -Seconds 1",
-            "Type-Cmd `"ollama run qwen2.5:3b --verbose 用两句话介绍本地运行AI的最大好处`"",
-            "ollama run qwen2.5:3b --verbose `"用两句话介绍本地运行AI的最大好处`""
+            'Type-Cmd "ollama --version"',
+            'ollama --version',
+            'Start-Sleep -Seconds 1',
+            'Type-Cmd "ollama list"',
+            'ollama list',
+            'Start-Sleep -Seconds 1',
+            'Type-Cmd "ollama run qwen2.5:3b --verbose 用两句话介绍本地运行AI的最大好处"',
+            'ollama run qwen2.5:3b --verbose "用两句话介绍本地运行AI的最大好处"'
           )
           $rec2 = Start-Rec "artifacts/clip2_ollama_chat.mp4" 28
           $p2 = Start-DemoTerminal $cmds2 30 20 ($W - 60) $termH
@@ -211,8 +211,8 @@ jobs:
               [WinUI]::MoveWindow($tm.MainWindowHandle, [int]($W * 0.50), 20, [int]($W * 0.48), $termH, $true) | Out-Null
           }
           $cmds3 = @(
-            "Type-Cmd `"ollama run qwen2.5:3b 请用3条短句对比本地AI与云端AI的区别`"",
-            "ollama run qwen2.5:3b `"请用3条短句对比本地AI与云端AI的区别`""
+            'Type-Cmd "ollama run qwen2.5:3b 请用3条短句对比本地AI与云端AI的区别"',
+            'ollama run qwen2.5:3b "请用3条短句对比本地AI与云端AI的区别"'
           )
           $rec3 = Start-Rec "artifacts/clip3_taskmgr_cpu_ram.mp4" 24
           $p3 = Start-DemoTerminal $cmds3 20 20 ([int]($W * 0.47)) $termH
@@ -226,14 +226,14 @@ jobs:
           # ===== CLIP 4: Offline Firewall Block + Local Privacy Verification =====
           New-NetFirewallRule -DisplayName "DemoBlockOllamaOut" -Direction Outbound -Program "$env:OLLAMA_EXE" -Action Block -ErrorAction SilentlyContinue | Out-Null
           $cmds4 = @(
-            "Type-Cmd `"netstat -ano | findstr 11434`"",
-            "netstat -ano | findstr 11434",
-            "Start-Sleep -Seconds 1",
-            "Type-Cmd `"Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select DisplayName,Direction,Action`"",
-            "Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select-Object DisplayName,Direction,Action | Format-Table -AutoSize",
-            "Start-Sleep -Seconds 1",
-            "Type-Cmd `"ollama run qwen2.5:3b 内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。`"",
-            "ollama run qwen2.5:3b `"内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。`""
+            'Type-Cmd "netstat -ano | findstr 11434"',
+            'netstat -ano | findstr 11434',
+            'Start-Sleep -Seconds 1',
+            'Type-Cmd "Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select DisplayName,Direction,Action"',
+            'Get-NetFirewallRule -DisplayName DemoBlockOllamaOut | Select-Object DisplayName,Direction,Action | Format-Table -AutoSize',
+            'Start-Sleep -Seconds 1',
+            'Type-Cmd "ollama run qwen2.5:3b 内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"',
+            'ollama run qwen2.5:3b "内部资料：项目代号青竹，预算48万元，负责人张三。一句话概括。"'
           )
           $rec4 = Start-Rec "artifacts/clip4_offline_privacy.mp4" 24
           $p4 = Start-DemoTerminal $cmds4 30 20 ($W - 60) $termH
